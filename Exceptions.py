@@ -1,0 +1,2 @@
+class UnavailableAction(Exception):
+    pass
