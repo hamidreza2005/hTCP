@@ -1,4 +1,3 @@
-import random
 import struct
 import base64
 
@@ -6,15 +5,15 @@ class HtcpPacket:
     def __init__(self, source_port: int, dest_port: int, data: bytes = b""):
         self.src_port = source_port
         self.dest_port = dest_port
-        self.seq_number = random.randint(100, 10000)
-        self.ack_number = random.randint(100, 10000)
+        self.seq_number = 0
+        self.ack_number = 0
         self.receive_window = 4096
         self.encryption_code = 0
         self.payload_length = len(data)
 
         self.ACK = False
         self.FIN = False
-        self.SYN = True
+        self.SYN = False
         self.RST = False
         self.payload = data
 
@@ -78,3 +77,34 @@ class HtcpPacket:
             return base64.b64decode(decoded_payload)
         else:
             return None
+
+    def __str__(self):
+        flag_parts = []
+        if self.SYN:
+            flag_parts.append("SYN")
+        if self.ACK:
+            flag_parts.append("ACK")
+        if self.FIN:
+            flag_parts.append("FIN")
+        if self.RST:
+            flag_parts.append("RST")
+
+        flags_str = f"[{','.join(flag_parts)}]" if flag_parts else "[]"
+
+        info = (
+            f"HtcpPacket({self.src_port} > {self.dest_port}) {flags_str} "
+            f"Seq={self.seq_number} "
+        )
+
+        if self.ACK:
+            info += f"Ack={self.ack_number} "
+
+        info += f"Win={self.receive_window} Len={self.payload_length}"
+
+        if self.payload:
+            payload_preview = repr(self.payload[:30])
+            if len(self.payload) > 30:
+                payload_preview = payload_preview[:-1] + "...'"
+            info += f" Payload={payload_preview}"
+
+        return info

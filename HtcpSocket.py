@@ -2,6 +2,7 @@ import socket
 import Exceptions
 import threading
 import collections
+import time
 from Enums import ConnectionState
 from logger import logger
 from HtcpConnection import HtcpConnection
@@ -11,11 +12,11 @@ class HtcpSocket:
     BUFFER_SIZE = 4096
 
     u_socket: socket.socket
-    ip: str
-    port: int
-    listen_mode: bool
-    client_mode: bool
-    active: bool
+    src: tuple[str,int]
+    dest: tuple[str,int]
+    listen_mode: bool = False
+    client_mode: bool = False
+    active: bool = False
     queue_size: int
     accept_queue: collections.deque[HtcpConnection]
     accept_queue_lock = threading.Lock()
@@ -29,23 +30,64 @@ class HtcpSocket:
         self.accept_queue = collections.deque()
         self.syn_queue = {}
         self.connection_table = {}
-        self.active = False
 
-    def bind(self,ip: str, port: int):
-        self.ip = ip
-        self.port = port
-        self.u_socket.bind((ip,port))
+    def bind(self, ip: str, port: int):
+        self.src = (ip,port)
+        self.u_socket.bind(self.src)
 
-    def connect(self, timeout: int = 10):
+    def connect(self, ip: str, port:int, timeout: int = 10):
+        if self.listen_mode:
+            raise Exceptions.UnavailableAction("[-] connect() cannot be called in listening mode")
+
         self.client_mode = True
-        pass
+        self.active = True
+        self.dest = (ip, port)
+
+        key = self._get_connection_key(self.dest)
+
+        conn = HtcpConnection(self.u_socket, self.dest)
+        conn.state = ConnectionState.CONNECTING
+        self.connection_table[key] = conn
+
+        conn.send_syn_packet()
+        logger.info(f"[*] Sent SYN to {self.dest}")
+
+        # 2. Wait for SYN-ACK
+        # This is tricky. The client socket also needs to be able to receive packets.
+        # A simple way is a blocking recvfrom with a timeout.
+        self.u_socket.settimeout(timeout)
+        try:
+            data, addr = self.u_socket.recvfrom(self.BUFFER_SIZE)
+            packet = HtcpPacket.from_bytes(data)
+
+            if packet.SYN and packet.ACK:
+                logger.info(f"[+] Received SYN-ACK from {addr}")
+                # Sequence number validation should happen here
+
+                conn.state = ConnectionState.CONNECTED
+
+                conn.send_ack(packet.seq_number + 1)
+                logger.info(f"[*] Connection established with {addr}")
+
+                self._start_listener()
+
+                return conn
+            else:
+                raise Exceptions.ConnectionErr("Handshake failed: Expected SYN-ACK")
+        except socket.timeout:
+            raise Exceptions.ConnectionTimeout("Connection timed out: No SYN-ACK received")
+        finally:
+            self.u_socket.settimeout(None)
 
     def listen(self, queue_size: int = 100):
         self.listen_mode = True
         self.active = True
         self.queue_size = queue_size
+        self._start_listener()
+        logger.info(f"[+] Server Starting On Port {self.src[1]}")
+
+    def _start_listener(self):
         threading.Thread(target=self._listener, daemon=True).start()
-        logger.info(f"[+] Server Starting On Port {self.port}")
 
     def _listener(self):
         while self.active:
@@ -61,6 +103,7 @@ class HtcpSocket:
                     conn = self.connection_table.get(key)
 
                 if conn:
+
                     conn.handle_packet(packet)
                     continue
 
@@ -79,9 +122,11 @@ class HtcpSocket:
                     with self.syn_queue_lock:
                         self.syn_queue[key] = temp_conn
 
+                    logger.debug(f"[*] Sending Syn-Ack To {addr}")
                     temp_conn.send_syn_ack_packet()
 
                 elif packet.ACK and not packet.SYN:
+                    logger.debug(f"[+] Received ACK After SYN-ACK From {addr}")
                     with self.syn_queue_lock:
                         if key in self.syn_queue:
                             conn = self.syn_queue.pop(key)
@@ -89,6 +134,7 @@ class HtcpSocket:
                     if conn:
                         logger.info(f"[+] Connection established with {addr}")
                         conn.state = ConnectionState.CONNECTED
+
                         with self.connection_table_lock:
                             self.connection_table[key] = conn
                         with self.accept_queue_lock:
@@ -101,14 +147,32 @@ class HtcpSocket:
                 break
 
     def _get_connection_key(self, addr: tuple[str,int]) -> tuple[str,int,str,int]:
-        client_ip , client_port = addr
-        server_ip, server_port = self.u_socket.getsockname()
-        return server_ip, server_port, client_ip, client_port
+        if self.listen_mode:
+            src_ip , src_port = addr
+            dest_ip, dest_port = self.u_socket.getsockname()
+        else:
+            src_ip, src_port = self.u_socket.getsockname()
+            dest_ip, dest_port = addr
 
-    def accept(self):
-        pass
+        return src_ip, src_port, dest_ip, dest_port
+
+    def accept(self) -> (HtcpConnection, tuple[str,int]):
+        while self.active:
+            with self.accept_queue_lock:
+                if self.accept_queue:
+                    conn = self.accept_queue.popleft()
+                    return conn, conn.dest
+            time.sleep(0.05)
+        return None, None
 
     def receive(self):
         if self.listen_mode:
             raise Exceptions.UnavailableAction("[-] can't call this method when you are in listening mode")
         pass
+
+    def close(self):
+        self.active = False
+        with self.connection_table_lock:
+            for conn in self.connection_table.values():
+                conn.close()
+        self.u_socket.close()

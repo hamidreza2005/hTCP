@@ -10,7 +10,7 @@ class HtcpConnection:
     dest: tuple[str,int]
     state: ConnectionState
 
-    def __init__(self,sock: socket.socket, destination: tuple[str,int]):
+    def __init__(self, sock: socket.socket, destination: tuple[str,int]):
         self.u_socket = sock
         self.src = sock.getsockname()
         self.dest = destination
@@ -21,10 +21,19 @@ class HtcpConnection:
         pass
 
     def handle_packet(self, packet: HtcpPacket):
-        pass
+        print("Received This Packet, Don't know what to do with it:")
+        print(packet)
 
     def send_syn_ack_packet(self):
         packet = self.factory.syn_ack(100)
+        self.u_socket.sendto(packet.to_bytes(), self.dest)
+
+    def send_syn_packet(self):
+        packet = self.factory.syn()
+        self.u_socket.sendto(packet.to_bytes(), self.dest)
+
+    def send_ack(self, ack_num: int):
+        packet = self.factory.ack(ack_num)
         self.u_socket.sendto(packet.to_bytes(), self.dest)
 
     def receive(self):
