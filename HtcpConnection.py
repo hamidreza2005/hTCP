@@ -2,6 +2,7 @@ from HtcpPacket import HtcpPacket
 from PacketFactory import PacketFactory
 from Enums import ConnectionState
 from logger import  logger
+from Exceptions import *
 import socket
 
 class HtcpConnection:
@@ -22,6 +23,9 @@ class HtcpConnection:
         self.src = src
 
     def send_all(self, payload: bytes):
+        if self.state != ConnectionState.CONNECTED:
+            raise ConnectionErr("Sending Data on non connected pipe")
+
         packet = self.factory.ack(10000,payload)
         self.u_socket.sendto(packet.to_bytes(), self.dest)
 

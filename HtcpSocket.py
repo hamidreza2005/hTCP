@@ -57,10 +57,7 @@ class HtcpSocket:
         try:
             data, addr = self.u_socket.recvfrom(self.BUFFER_SIZE)
             packet = HtcpPacket.from_bytes(data)
-            conn.set_src(self.u_socket.getsockname())
-            self.connection_table.pop(key)
-            new_key = self._get_connection_key(addr)
-            self.connection_table[new_key] = conn
+            self._update_client_socket(conn, addr, key)
 
             if packet.SYN and packet.ACK:
                 logger.info(f"[+] Received SYN-ACK from {addr}")
@@ -78,6 +75,12 @@ class HtcpSocket:
                 raise Exceptions.ConnectionErr("Handshake failed: Expected SYN-ACK")
         except socket.timeout:
             raise Exceptions.ConnectionTimeout("Connection timed out: No SYN-ACK received")
+
+    def _update_client_socket(self, conn: HtcpConnection, addr: tuple[str,int], old_key):
+        conn.set_src(self.u_socket.getsockname())
+        self.connection_table.pop(old_key)
+        new_key = self._get_connection_key(addr)
+        self.connection_table[new_key] = conn
 
     def listen(self, queue_size: int = 100):
         self.listen_mode = True
