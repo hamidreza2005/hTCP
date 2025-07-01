@@ -16,7 +16,14 @@ class PacketFactory:
     #     packet = self.raw()
     #     packet.FIN = True
     #     return packet
-    
+
+    def rst(self) -> HtcpPacket:
+        packet = self.raw()
+        packet.RST = True
+        packet.seq_number = random.randint(1222, 22222)
+        packet.ack_number = random.randint(1222,34444)
+        return packet
+
     def ack(self, ack_num: int, data :bytes = b"") -> HtcpPacket:
         pkt = self.raw()
         pkt.ACK = True

@@ -1,6 +1,7 @@
 from HtcpPacket import HtcpPacket
 from PacketFactory import PacketFactory
 from Enums import ConnectionState
+from logger import  logger
 import socket
 
 class HtcpConnection:
@@ -17,12 +18,21 @@ class HtcpConnection:
         self.factory = PacketFactory(self.src[1], self.dest[1])
         self.state = ConnectionState.INIT
 
+    def set_src(self, src: tuple[str,int]):
+        self.src = src
+
     def send_all(self, payload: bytes):
-        pass
+        packet = self.factory.ack(10000,payload)
+        self.u_socket.sendto(packet.to_bytes(), self.dest)
 
     def handle_packet(self, packet: HtcpPacket):
         print("Received This Packet, Don't know what to do with it:")
         print(packet)
+
+        if packet.RST:
+            logger.debug("Received RST Packet, Terminating the connection")
+            self.state = ConnectionState.TERMINATED
+            exit()
 
     def send_syn_ack_packet(self):
         packet = self.factory.syn_ack(100)
@@ -43,4 +53,5 @@ class HtcpConnection:
         pass
 
     def force_close(self):
-        pass
+        packet = self.factory.rst()
+        self.u_socket.sendto(packet.to_bytes(), self.dest)

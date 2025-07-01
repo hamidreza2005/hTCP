@@ -1,12 +1,13 @@
 import socket
 import Exceptions
 import threading
-import collections
 import time
 from Enums import ConnectionState
 from logger import logger
 from HtcpConnection import HtcpConnection
 from HtcpPacket import HtcpPacket
+from ConnectionTable import ConnectionTable
+from collections import deque
 
 class HtcpSocket:
     BUFFER_SIZE = 4096
@@ -18,18 +19,15 @@ class HtcpSocket:
     client_mode: bool = False
     active: bool = False
     queue_size: int
-    accept_queue: collections.deque[HtcpConnection]
-    accept_queue_lock = threading.Lock()
-    syn_queue: dict[tuple[str, int, str, int], HtcpConnection]
-    syn_queue_lock = threading.Lock()
-    connection_table: dict[tuple[str, int, str, int], HtcpConnection]
-    connection_table_lock = threading.Lock()
+    accept_queue: deque[HtcpConnection]
+    syn_queue: ConnectionTable
+    connection_table: ConnectionTable
 
     def __init__(self):
         self.u_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.accept_queue = collections.deque()
-        self.syn_queue = {}
-        self.connection_table = {}
+        self.accept_queue = deque()
+        self.syn_queue = ConnectionTable()
+        self.connection_table = ConnectionTable()
 
     def bind(self, ip: str, port: int):
         self.src = (ip,port)
@@ -59,6 +57,10 @@ class HtcpSocket:
         try:
             data, addr = self.u_socket.recvfrom(self.BUFFER_SIZE)
             packet = HtcpPacket.from_bytes(data)
+            conn.set_src(self.u_socket.getsockname())
+            self.connection_table.pop(key)
+            new_key = self._get_connection_key(addr)
+            self.connection_table[new_key] = conn
 
             if packet.SYN and packet.ACK:
                 logger.info(f"[+] Received SYN-ACK from {addr}")
@@ -76,8 +78,6 @@ class HtcpSocket:
                 raise Exceptions.ConnectionErr("Handshake failed: Expected SYN-ACK")
         except socket.timeout:
             raise Exceptions.ConnectionTimeout("Connection timed out: No SYN-ACK received")
-        finally:
-            self.u_socket.settimeout(None)
 
     def listen(self, queue_size: int = 100):
         self.listen_mode = True
@@ -99,11 +99,9 @@ class HtcpSocket:
                 key = self._get_connection_key(addr)
                 packet = HtcpPacket.from_bytes(data)
 
-                with self.connection_table_lock:
-                    conn = self.connection_table.get(key)
+                conn = self.connection_table.get(key)
 
                 if conn:
-
                     conn.handle_packet(packet)
                     continue
 
@@ -111,40 +109,42 @@ class HtcpSocket:
                     logger.warning("[-] handling this packet is not possible in client mode")
                     continue
 
-                if packet.SYN and not packet.ACK:
-                    with self.syn_queue_lock, self.accept_queue_lock:
-                        if len(self.syn_queue) + len(self.accept_queue) >= self.queue_size:
-                            logger.info(f"[!] Connection refused from {addr}. Queue is full.")
-                            continue
-
-                    logger.debug(f"[*] Received SYN from {addr}")
-                    temp_conn = HtcpConnection(self.u_socket, addr)
-                    with self.syn_queue_lock:
-                        self.syn_queue[key] = temp_conn
-
-                    logger.debug(f"[*] Sending Syn-Ack To {addr}")
-                    temp_conn.send_syn_ack_packet()
-
-                elif packet.ACK and not packet.SYN:
-                    logger.debug(f"[+] Received ACK After SYN-ACK From {addr}")
-                    with self.syn_queue_lock:
-                        if key in self.syn_queue:
-                            conn = self.syn_queue.pop(key)
-
-                    if conn:
-                        logger.info(f"[+] Connection established with {addr}")
-                        conn.state = ConnectionState.CONNECTED
-
-                        with self.connection_table_lock:
-                            self.connection_table[key] = conn
-                        with self.accept_queue_lock:
-                            self.accept_queue.append(conn)
-                    else:
-                        logger.warning(f"[!] Received stray ACK from {addr}")
-
+                self._handle_three_way_handshake(packet, key, addr)
             except (socket.error, OSError):
-                logger.error("[-] Listener thread shutting down.")
+                logger.error("[-] Listener thread shutting down. Lost Connection To Peer")
                 break
+
+    def _handle_three_way_handshake(self, packet: HtcpPacket, key,  addr: tuple[str,int]):
+        if packet.SYN and not packet.ACK:
+
+            if len(self.syn_queue) + len(self.accept_queue) >= self.queue_size:
+                logger.info(f"[!] Connection refused from {addr}. Queue is full.")
+                return
+
+            logger.debug(f"[*] Received SYN from {addr}")
+            temp_conn = HtcpConnection(self.u_socket, addr)
+            self.syn_queue[key] = temp_conn
+
+            logger.debug(f"[*] Sending Syn-Ack To {addr}")
+            temp_conn.send_syn_ack_packet()
+
+        elif packet.ACK and not packet.SYN:
+            logger.debug(f"[+] Received ACK After SYN-ACK From {addr}")
+
+            if key in self.syn_queue:
+                conn = self.syn_queue.pop(key)
+            else:
+                logger.warning(f"[+] Received ACK After SYN-ACK From {addr} with No Connection !")
+                return
+
+            if conn:
+                logger.info(f"[+] Connection established with {addr}")
+                conn.state = ConnectionState.CONNECTED
+
+                self.connection_table[key] = conn
+                self.accept_queue.append(conn)
+            else:
+                logger.warning(f"[!] Received stray ACK from {addr}")
 
     def _get_connection_key(self, addr: tuple[str,int]) -> tuple[str,int,str,int]:
         if self.listen_mode:
@@ -158,10 +158,9 @@ class HtcpSocket:
 
     def accept(self) -> (HtcpConnection, tuple[str,int]):
         while self.active:
-            with self.accept_queue_lock:
-                if self.accept_queue:
-                    conn = self.accept_queue.popleft()
-                    return conn, conn.dest
+            if self.accept_queue:
+                conn = self.accept_queue.popleft()
+                return conn, conn.dest
             time.sleep(0.05)
         return None, None
 
@@ -172,7 +171,6 @@ class HtcpSocket:
 
     def close(self):
         self.active = False
-        with self.connection_table_lock:
-            for conn in self.connection_table.values():
-                conn.close()
+        for conn in self.connection_table.values():
+            conn.close()
         self.u_socket.close()

@@ -1,11 +1,29 @@
 from HtcpSocket import HtcpSocket
+import threading
 
 PORT = 5000
 HOST = "127.0.0.1"
 
+def handle_receive(sock):
+    while True:
+        try:
+            data = sock.recv(1024)
+            if not data:
+                print("Connection closed by server.")
+                break
+            print(f"\nServer: {data.decode()}\n> ", end="")
+        except:
+            break
+
 server = HtcpSocket()
-conn = server.connect(HOST,PORT)
+client = server.connect(HOST,PORT)
+
+threading.Thread(target=handle_receive, args=(client,), daemon=True).start()
 
 while True:
-    input("> ")
+    message = input("> ")
+    if message.lower() == "exit":
+        client.close()
+        break
+    client.send_all(message.encode())
 

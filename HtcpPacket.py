@@ -15,6 +15,7 @@ class HtcpPacket:
         self.FIN = False
         self.SYN = False
         self.RST = False
+
         self.payload = data
 
     def to_bytes(self) -> bytes:
