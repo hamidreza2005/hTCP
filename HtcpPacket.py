@@ -79,6 +79,10 @@ class HtcpPacket:
         else:
             return None
 
+    def set_payload(self, payload: bytes):
+        self.payload = payload
+        self.payload_length = len(payload)
+
     def __str__(self):
         flag_parts = []
         if self.SYN:

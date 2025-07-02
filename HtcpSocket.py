@@ -57,11 +57,18 @@ class HtcpSocket:
         try:
             data, addr = self.u_socket.recvfrom(self.BUFFER_SIZE)
             packet = HtcpPacket.from_bytes(data)
+            print(packet)
             self._update_client_socket(conn, addr, key)
 
             if packet.SYN and packet.ACK:
                 logger.info(f"[+] Received SYN-ACK from {addr}")
-                # Sequence number validation should happen here
+
+                if packet.ack_number != conn.next_seq:
+                    logger.warning("SYN-ACK From Server contained wrong ack number, terminating the request")
+                    conn.close()
+                    self.connection_table.pop(key)
+                    self.close()
+                    return None
 
                 conn.state = ConnectionState.CONNECTED
 
@@ -101,11 +108,11 @@ class HtcpSocket:
 
                 key = self._get_connection_key(addr)
                 packet = HtcpPacket.from_bytes(data)
-
+                print(packet)
                 conn = self.connection_table.get(key)
 
                 if conn:
-                    conn.handle_packet(packet)
+                    conn._handle_packet(packet)
                     continue
 
                 if not self.listen_mode:
@@ -129,7 +136,8 @@ class HtcpSocket:
             self.syn_queue[key] = temp_conn
 
             logger.debug(f"[*] Sending Syn-Ack To {addr}")
-            temp_conn.send_syn_ack_packet()
+            temp_conn.send_syn_ack_packet(packet.seq_number)
+            temp_conn.set_initial_ack_number(packet.seq_number)
 
         elif packet.ACK and not packet.SYN:
             logger.debug(f"[+] Received ACK After SYN-ACK From {addr}")

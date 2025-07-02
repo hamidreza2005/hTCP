@@ -1,17 +1,17 @@
 from HtcpSocket import HtcpSocket
+from HtcpConnection import HtcpConnection
 import threading
 
 PORT = 5000
 
-
-def handle_receive(conn):
+def handle_receive(conn: HtcpConnection):
     while True:
         try:
             data = conn.recv(1024)
             if not data:
                 print("Connection closed by client.")
                 break
-            print(f"\nClient: {data.decode()}\n> ", end="")
+            print(f"\nClient: {data.decode()}\n> ")
         except:
             break
 
@@ -27,5 +27,8 @@ while True:
     message = input("> ")
     if message.lower() == "exit":
         conn.close()
+        break
+
+    if conn.is_terminated():
         break
     conn.send_all(message.encode())

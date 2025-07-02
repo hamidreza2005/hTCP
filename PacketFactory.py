@@ -24,19 +24,17 @@ class PacketFactory:
         packet.ack_number = random.randint(1222,34444)
         return packet
 
-    def ack(self, ack_num: int, data :bytes = b"") -> HtcpPacket:
+    def ack(self, seq_num:int, ack_num: int) -> HtcpPacket:
         pkt = self.raw()
         pkt.ACK = True
 
-        pkt.seq_number = random.randint(1222,22222)
+        pkt.seq_number = seq_num
         pkt.ack_number = ack_num
         return pkt
 
     def syn(self) -> HtcpPacket:
         pkt = self.raw()
         pkt.SYN = True
-        pkt.seq_number = random.randint(1000,10000)
-        pkt.ack_number = 0
         return pkt
 
     def syn_ack(self, ack_number: int) -> HtcpPacket:
@@ -45,4 +43,12 @@ class PacketFactory:
         pkt.ACK = True
         pkt.seq_number = random.randint(1000, 10000)
         pkt.ack_number = ack_number
+        return pkt
+
+    def data_packet(self, seq_num: int, ack_num: int, data: bytes) -> HtcpPacket:
+        pkt = self.raw()
+        pkt.ACK = True
+        pkt.seq_number = seq_num
+        pkt.ack_number = ack_num
+        pkt.set_payload(data)
         return pkt
