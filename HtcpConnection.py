@@ -77,7 +77,7 @@ class HtcpConnection:
             self.send_thread.start()
         self.u_socket.sendto(packet.to_bytes(), self.dest)
 
-    def _handle_packet(self, packet: HtcpPacket):
+    def handle_packet(self, packet: HtcpPacket):
         logger.debug(f"Received This Packet : {packet}")
         with self.lock:
             self.connection_termination_timer.reset()
@@ -166,15 +166,15 @@ class HtcpConnection:
         self.factory.src_port = src[1]
 
     def _send_from_buffer(self):
-        while True:
+        while self.active:
             self.send_event.wait()
             with self.lock:
-                if not self.send_buffer:
-                    continue
+                while self.send_buffer:
+                    segment_size = min(len(self.send_buffer), self.MAX_PAYLOAD_SIZE)
+                    segment = self.send_buffer[:segment_size]
 
-                for i in range(0, len(self.send_buffer), self.MAX_PAYLOAD_SIZE):
-                    segment = self.send_buffer[i:i + self.MAX_PAYLOAD_SIZE]
-                    del self.send_buffer[i: i + self.MAX_PAYLOAD_SIZE]
+                    self.send_buffer = self.send_buffer[segment_size:]
+
                     self._send_segment(bytes(segment))
                 self.send_event.clear()
 
@@ -204,15 +204,20 @@ class HtcpConnection:
         self.next_ack = ack_num
         self._send_packet(packet)
 
-    def recv(self, size: int) -> None | int | bytearray:
-        while True:
-            self.receive_event.wait()
-            with self.lock:
-                if not self.receive_buffer:
-                    continue
-                data = self.receive_buffer[0:size]
-                del self.receive_buffer[0:size]
-                return data
+    def recv(self, size: int) -> bytes:
+        self.receive_event.wait()
+        with self.lock:
+            if not self.receive_buffer:
+                self.receive_event.clear()
+                return bytes()
+
+            data = self.receive_buffer[0:size]
+            del self.receive_buffer[0:size]
+
+            if not self.receive_buffer:
+                self.receive_event.clear()
+
+            return bytes(data)
 
     def force_close(self):
         packet = self.factory.rst()

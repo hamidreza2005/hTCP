@@ -1,10 +1,9 @@
 from HtcpSocket import HtcpSocket
-from HtcpConnection import HtcpConnection
 import threading
 
 PORT = 5000
 
-def handle_receive(conn: HtcpConnection):
+def handle_receive(conn):
     while True:
         try:
             data = conn.recv(1024)

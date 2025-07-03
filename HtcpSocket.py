@@ -7,6 +7,7 @@ from HtcpConnection import HtcpConnection
 from HtcpPacket import HtcpPacket
 from utils.ConnectionTable import ConnectionTable
 from collections import deque
+from ConnectionFacade import ConnectionFacade
 
 class HtcpSocket:
     BUFFER_SIZE = 4096
@@ -75,7 +76,7 @@ class HtcpSocket:
 
                 self._start_listener()
 
-                return conn
+                return ConnectionFacade(conn)
             else:
                 raise Exceptions.ConnectionErr("Handshake failed: Expected SYN-ACK")
         except socket.timeout:
@@ -109,7 +110,7 @@ class HtcpSocket:
                 conn = self.connection_table.get(key)
 
                 if conn:
-                    conn._handle_packet(packet)
+                    conn.handle_packet(packet)
                     continue
 
                 if not self.listen_mode:
@@ -170,7 +171,7 @@ class HtcpSocket:
             if self.accept_queue:
                 conn = self.accept_queue.popleft()
                 self.accept_event.clear()
-                return conn, conn.dest
+                return ConnectionFacade(conn), conn.dest
         return None, None
 
     def receive(self):
