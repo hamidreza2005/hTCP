@@ -28,6 +28,7 @@ class HtcpSocket:
         self.accept_queue = deque()
         self.syn_queue = ConnectionTable()
         self.connection_table = ConnectionTable()
+        self.accept_event = threading.Event()
 
     def bind(self, ip: str, port: int):
         self.src = (ip,port)
@@ -50,9 +51,6 @@ class HtcpSocket:
         conn.send_syn_packet()
         logger.info(f"[*] Sent SYN to {self.dest}")
 
-        # 2. Wait for SYN-ACK
-        # This is tricky. The client socket also needs to be able to receive packets.
-        # A simple way is a blocking recvfrom with a timeout.
         self.u_socket.settimeout(timeout)
         try:
             data, addr = self.u_socket.recvfrom(self.BUFFER_SIZE)
@@ -74,6 +72,7 @@ class HtcpSocket:
 
                 conn.send_ack(packet.seq_number + 1)
                 logger.info(f"[*] Connection established with {addr}")
+                self.u_socket.settimeout(None)
 
                 self._start_listener()
 
@@ -108,7 +107,6 @@ class HtcpSocket:
 
                 key = self._get_connection_key(addr)
                 packet = HtcpPacket.from_bytes(data)
-                print(packet)
                 conn = self.connection_table.get(key)
 
                 if conn:
@@ -137,7 +135,6 @@ class HtcpSocket:
 
             logger.debug(f"[*] Sending Syn-Ack To {addr}")
             temp_conn.send_syn_ack_packet(packet.seq_number)
-            temp_conn.set_initial_ack_number(packet.seq_number)
 
         elif packet.ACK and not packet.SYN:
             logger.debug(f"[+] Received ACK After SYN-ACK From {addr}")
@@ -154,6 +151,7 @@ class HtcpSocket:
 
                 self.connection_table[key] = conn
                 self.accept_queue.append(conn)
+                self.accept_event.set()
             else:
                 logger.warning(f"[!] Received stray ACK from {addr}")
 
@@ -169,10 +167,11 @@ class HtcpSocket:
 
     def accept(self) -> (HtcpConnection, tuple[str,int]):
         while self.active:
+            self.accept_event.wait()
             if self.accept_queue:
                 conn = self.accept_queue.popleft()
+                self.accept_event.clear()
                 return conn, conn.dest
-            time.sleep(0.05)
         return None, None
 
     def receive(self):

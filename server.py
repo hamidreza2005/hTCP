@@ -11,7 +11,7 @@ def handle_receive(conn: HtcpConnection):
             if not data:
                 print("Connection closed by client.")
                 break
-            print(f"\nClient: {data.decode()}\n> ")
+            print(f"\nClient {conn.dest}: {data.decode()}\n> ")
         except:
             break
 

@@ -21,8 +21,8 @@ file_formatter = logging.Formatter(
 file_handler.setFormatter(file_formatter)
 error_file_handler.setFormatter(file_formatter)
 
-logger.addHandler(file_handler)
-logger.addHandler(error_file_handler)
+# logger.addHandler(file_handler)
+# logger.addHandler(error_file_handler)
 
 # logger.debug("This is a debug message. (File only)")
 # logger.info("This is an info message. (Console & File)")
