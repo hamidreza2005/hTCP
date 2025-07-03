@@ -10,3 +10,4 @@ class ConnectionState(Enum):
     FIN_WAIT_2 = 6
     CLOSE_WAIT = 7
     LAST_ACK = 8
+    TIME_WAIT = 9

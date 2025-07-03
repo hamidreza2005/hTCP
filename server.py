@@ -26,8 +26,5 @@ while True:
     message = input("> ")
     if message.lower() == "exit":
         conn.close()
-        break
-
-    if conn.is_terminated():
-        break
+        continue
     conn.send_all(message.encode())

@@ -19,11 +19,11 @@ class PacketFactory:
         packet.ack_number = ack_num
         return packet
 
-    def rst(self) -> HtcpPacket:
+    def rst(self, seq_num: int, ack_num: int) -> HtcpPacket:
         packet = self.raw()
         packet.RST = True
-        packet.seq_number = random.randint(1222, 22222)
-        packet.ack_number = random.randint(1222,34444)
+        packet.seq_number = seq_num
+        packet.ack_number = ack_num
         return packet
 
     def ack(self, seq_num:int, ack_num: int) -> HtcpPacket:
