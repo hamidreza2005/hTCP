@@ -1,12 +1,11 @@
 import socket
-import Exceptions
+from utils import Exceptions
 import threading
-import time
-from Enums import ConnectionState
-from logger import logger
+from utils.Enums import ConnectionState
+from utils.logger import logger
 from HtcpConnection import HtcpConnection
 from HtcpPacket import HtcpPacket
-from ConnectionTable import ConnectionTable
+from utils.ConnectionTable import ConnectionTable
 from collections import deque
 
 class HtcpSocket:

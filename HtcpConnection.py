@@ -1,8 +1,9 @@
 from HtcpPacket import HtcpPacket
-from PacketFactory import PacketFactory
-from Enums import ConnectionState
-from logger import  logger
-from Exceptions import *
+from utils.PacketFactory import PacketFactory
+from utils.Enums import ConnectionState
+from utils.logger import  logger
+from utils.Exceptions import *
+from utils.Timer import Timer
 import socket
 import random
 import threading
@@ -37,20 +38,20 @@ class HtcpConnection:
 
         self.unacked_packets: dict[int, tuple[HtcpPacket, float]] = {}
 
-        # --- Threading & Synchronization ---
         self.lock = threading.Lock()
         self.receive_event = threading.Event()
         self.send_event = threading.Event()
         self.send_thread = threading.Thread(target=self._send_from_buffer, daemon= True)
 
-        # self.terminate_timer = threading.Timer(self.CONNECTION_TIMEOUT, self.close)
+        self.connection_termination_timer = Timer(self.CONNECTION_TIMEOUT, self.close)
         self.duplicate_ack_counter = 0
 
         self.retransmission_thread = threading.Thread(target=self._retransmission_worker, daemon=True)
 
         if self.active:
             self.retransmission_thread.start()
-            self.send_thread.start()
+            self.connection_termination_timer.start()
+
 
     def set_initial_ack_number(self, ack_num: int):
         with self.lock:
@@ -72,12 +73,14 @@ class HtcpConnection:
         self.next_seq += len(data_segment)
 
     def _send_packet(self, packet: HtcpPacket):
+        if not self.connection_termination_timer.is_active():
+            self.send_thread.start()
         self.u_socket.sendto(packet.to_bytes(), self.dest)
 
     def _handle_packet(self, packet: HtcpPacket):
         logger.debug(f"Received This Packet : {packet}")
         with self.lock:
-
+            self.connection_termination_timer.reset()
             if packet.ACK:
 
                 if packet.seq_number < self.next_ack:
@@ -188,18 +191,18 @@ class HtcpConnection:
         packet = self.factory.syn_ack(self.next_ack)
         packet.seq_number = self.next_seq
         self.next_seq += 1
-        self.u_socket.sendto(packet.to_bytes(), self.dest)
+        self._send_packet(packet)
 
     def send_syn_packet(self):
         packet = self.factory.syn()
         packet.seq_number = self.next_seq
         self.next_seq += 1
-        self.u_socket.sendto(packet.to_bytes(), self.dest)
+        self._send_packet(packet)
 
     def send_ack(self, ack_num: int):
         packet = self.factory.ack(self.next_seq, ack_num)
         self.next_ack = ack_num
-        self.u_socket.sendto(packet.to_bytes(), self.dest)
+        self._send_packet(packet)
 
     def recv(self, size: int) -> None | int | bytearray:
         while True:

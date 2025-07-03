@@ -6,10 +6,10 @@ logger = logging.getLogger(__name__)
 logger.setLevel(logging.DEBUG)
 coloredlogs.install(level='DEBUG', logger=logger)
 
-file_handler = logging.FileHandler('app_full.log')
+file_handler = logging.FileHandler('../app_full.log')
 file_handler.setLevel(logging.DEBUG)
 
-error_file_handler = logging.FileHandler('app_errors.log')
+error_file_handler = logging.FileHandler('../app_errors.log')
 error_file_handler.setLevel(logging.ERROR)
 
 formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
