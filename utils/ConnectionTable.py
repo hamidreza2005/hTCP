@@ -38,8 +38,8 @@ class ConnectionTable:
 
     def keys(self):
         with self._lock:
-            return list(self._table.keys())  # Return a list, not a view
+            return list(self._table.keys())
 
     def values(self):
         with self._lock:
-            return list(self._table.values())  # Return a list, not a view
+            return list(self._table.values())

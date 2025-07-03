@@ -24,6 +24,6 @@ while True:
     message = input("> ")
     if message.lower() == "exit":
         client.close()
-        break
+        continue
     client.send_all(message.encode())
 

@@ -2,8 +2,11 @@ from enum import Enum
 
 
 class ConnectionState(Enum):
-    CONNECTED = 1
-    CONNECTING = 2
-    TERMINATED = 3
-    TERMINATING = 4
-    INIT = 5
+    INIT = 1
+    CONNECTED = 2
+    CONNECTING = 3
+    TERMINATED = 4
+    FIN_WAIT_1 = 5
+    FIN_WAIT_2 = 6
+    CLOSE_WAIT = 7
+    LAST_ACK = 8

@@ -12,10 +12,12 @@ class PacketFactory:
     def raw(self) -> HtcpPacket:
         return HtcpPacket(self.src_port, self.dest_port)
     
-    # def fin(self) -> HtcpPacket:
-    #     packet = self.raw()
-    #     packet.FIN = True
-    #     return packet
+    def fin(self, seq_num: int, ack_num: int) -> HtcpPacket:
+        packet = self.raw()
+        packet.FIN = True
+        packet.seq_number = seq_num
+        packet.ack_number = ack_num
+        return packet
 
     def rst(self) -> HtcpPacket:
         packet = self.raw()

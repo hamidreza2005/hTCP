@@ -36,20 +36,20 @@ class Timer:
         with self._lock:
             # If a timer is already active, cancel it first
             if self._timer and self._timer.is_alive():
-                print(f"[{time.strftime('%H:%M:%S')}] Timer already active. Cancelling existing timer...")
+                # print(f"[{time.strftime('%H:%M:%S')}] Timer already active. Cancelling existing timer...")
                 self._timer.cancel()
                 # It's good practice to join the old timer thread to ensure it cleans up
                 # Use a timeout to prevent indefinite blocking if cancellation fails
                 self._timer.join(timeout=self.interval + 1)
-                if self._timer.is_alive():
-                    print(f"[{time.strftime('%H:%M:%S')}] Warning: Old timer thread did not terminate gracefully.")
+                # if self._timer.is_alive():
+                #     print(f"[{time.strftime('%H:%M:%S')}] Warning: Old timer thread did not terminate gracefully.")
                 self._timer = None # Ensure old reference is cleared
 
             # Create a brand new threading.Timer instance
             self._timer = threading.Timer(self.interval, self._run_task_wrapper)
             self._is_running.set() # Set the flag to indicate the timer is logically running
             self._timer.start()
-            print(f"[{time.strftime('%H:%M:%S')}] Timer started for {self.interval} seconds.")
+            # print(f"[{time.strftime('%H:%M:%S')}] Timer started for {self.interval} seconds.")
 
     def cancel(self):
         """
@@ -62,14 +62,14 @@ class Timer:
                 self._is_running.clear() # Clear the flag
                 # Join the thread to ensure it's fully stopped
                 self._timer.join(timeout=self.interval + 1)
-                if self._timer.is_alive():
-                    print(f"[{time.strftime('%H:%M:%S')}] Warning: Timer did not terminate gracefully during cancel.")
-                else:
-                    print(f"[{time.strftime('%H:%M:%S')}] Timer cancelled and joined.")
+                # if self._timer.is_alive():
+                #     print(f"[{time.strftime('%H:%M:%S')}] Warning: Timer did not terminate gracefully during cancel.")
+                # else:
+                #     print(f"[{time.strftime('%H:%M:%S')}] Timer cancelled and joined.")
                 self._timer = None # Clear the reference
                 return True
             else:
-                print(f"[{time.strftime('%H:%M:%S')}] No active timer to cancel or already finished.")
+                # print(f"[{time.strftime('%H:%M:%S')}] No active timer to cancel or already finished.")
                 self._timer = None # Ensure reference is cleared if it finished naturally
                 self._is_running.clear() # Ensure flag is clear
                 return False
@@ -80,7 +80,7 @@ class Timer:
         (if active) and then starting a new one immediately.
         The countdown restarts from zero.
         """
-        print(f"[{time.strftime('%H:%M:%S')}] Resetting timer...")
+        # print(f"[{time.strftime('%H:%M:%S')}] Resetting timer...")
         self.start() # Simply call start, which handles cancellation and new creation
 
     def is_active(self):

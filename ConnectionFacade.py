@@ -1,6 +1,8 @@
 from HtcpConnection import HtcpConnection
 
 class ConnectionFacade:
+    _connection: HtcpConnection
+
     def __init__(self, conn: HtcpConnection):
         self._connection = conn
 

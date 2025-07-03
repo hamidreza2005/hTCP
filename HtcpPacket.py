@@ -2,7 +2,7 @@ import struct
 import base64
 
 class HtcpPacket:
-    def __init__(self, source_port: int, dest_port: int, data: bytes = b""):
+    def __init__(self, source_port: int, dest_port: int, data: bytes = bytes()):
         self.src_port = source_port
         self.dest_port = dest_port
         self.seq_number = 0

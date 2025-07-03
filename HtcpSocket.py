@@ -70,7 +70,9 @@ class HtcpSocket:
 
                 conn.state = ConnectionState.CONNECTED
 
-                conn.send_ack(packet.seq_number + 1)
+                ack_num = packet.seq_number + 1
+                conn.send_ack(ack_num= ack_num)
+                conn.next_ack = ack_num
                 logger.info(f"[*] Connection established with {addr}")
                 self.u_socket.settimeout(None)
 
