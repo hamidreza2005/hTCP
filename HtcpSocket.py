@@ -34,17 +34,17 @@ class HtcpSocket:
         self.src = (ip,port)
         self.u_socket.bind(self.src)
 
-    def connect(self, ip: str, port:int, timeout: int = 10):
+    def connect(self, dest: tuple[str,int], timeout: int = 10, obfuscation_code: int = 0):
         if self.listen_mode:
             raise Exceptions.UnavailableAction("[-] connect() cannot be called in listening mode")
 
         self.client_mode = True
         self.active = True
-        self.dest = (ip, port)
+        self.dest = dest
 
         key = self._get_connection_key(self.dest)
 
-        conn = HtcpConnection(self.u_socket, self.dest)
+        conn = HtcpConnection(self.u_socket, self.dest, obfuscation_code= obfuscation_code)
         conn.state = ConnectionState.CONNECTING
         self.connection_table[key] = conn
 
@@ -131,8 +131,8 @@ class HtcpSocket:
                 logger.info(f"[!] Connection refused from {addr}. Queue is full.")
                 return
 
-            logger.debug(f"[*] Received SYN from {addr}")
-            temp_conn = HtcpConnection(self.u_socket, addr)
+            logger.debug(f"[*] Received SYN from {addr}, obfuscation = {packet.obfuscation_code}")
+            temp_conn = HtcpConnection(self.u_socket, addr, obfuscation_code= packet.obfuscation_code)
             self.syn_queue[key] = temp_conn
 
             logger.debug(f"[*] Sending Syn-Ack To {addr}")

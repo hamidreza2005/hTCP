@@ -16,7 +16,7 @@ def handle_receive(sock):
             break
 
 server = HtcpSocket()
-client = server.connect(HOST,PORT)
+client = server.connect((HOST,PORT), obfuscation_code= 1)
 
 threading.Thread(target=handle_receive, args=(client,), daemon=True).start()
 

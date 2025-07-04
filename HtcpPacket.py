@@ -1,5 +1,4 @@
 import struct
-import base64
 
 class HtcpPacket:
     def __init__(self, source_port: int, dest_port: int, data: bytes = bytes()):
@@ -8,7 +7,7 @@ class HtcpPacket:
         self.seq_number = 0
         self.ack_number = 0
         self.receive_window = 4096
-        self.encryption_code = 0
+        self.obfuscation_code = 0
         self.payload_length = len(data)
 
         self.ACK = False
@@ -34,7 +33,7 @@ class HtcpPacket:
             self.ack_number,
             self.receive_window,
             self.payload_length,
-            self.encryption_code,
+            self.obfuscation_code,
             flags
         )
         return header + self.payload
@@ -52,7 +51,7 @@ class HtcpPacket:
             ack_number,
             receive_window,
             payload_length,
-            encryption_code,
+            obfuscation_code,
             flags
         ) = struct.unpack('!HHIIIIBB', header)
 
@@ -61,7 +60,7 @@ class HtcpPacket:
         pkt.ack_number = ack_number
         pkt.receive_window = receive_window
         pkt.payload_length = payload_length
-        pkt.encryption_code = encryption_code
+        pkt.obfuscation_code = obfuscation_code
 
         pkt.ACK = bool((flags >> 3) & 1)
         pkt.FIN = bool((flags >> 2) & 1)
@@ -69,15 +68,6 @@ class HtcpPacket:
         pkt.RST = bool(flags & 1)
 
         return pkt
-
-    def decode_data(self):
-        decoded_payload = self.payload.decode()
-        if self.encryption_code == 0:
-            return decoded_payload
-        elif self.encryption_code == 1:
-            return base64.b64decode(decoded_payload)
-        else:
-            return None
 
     def set_payload(self, payload: bytes):
         self.payload = payload
@@ -104,7 +94,7 @@ class HtcpPacket:
         if self.ACK:
             info += f"Ack={self.ack_number} "
 
-        info += f"Win={self.receive_window} Len={self.payload_length}"
+        info += f"Win={self.receive_window} Len={self.payload_length} Obfuscation={self.obfuscation_code}"
 
         if self.payload:
             payload_preview = repr(self.payload[:30])

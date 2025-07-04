@@ -1,3 +1,4 @@
+import base64
 from HtcpPacket import HtcpPacket
 from utils.PacketFactory import PacketFactory
 from utils.Enums import ConnectionState
@@ -20,15 +21,17 @@ class HtcpConnection:
     src: tuple[str,int]
     dest: tuple[str,int]
     state: ConnectionState
+    obfuscation_code: int
 
-    def __init__(self, sock: socket.socket, destination: tuple[str,int], is_active: bool = True):
+    def __init__(self, sock: socket.socket, destination: tuple[str,int], is_active: bool = True, obfuscation_code: int = 0):
         self.u_socket = sock
         self.src = sock.getsockname()
         self.dest = destination
-        self.factory = PacketFactory(self.src[1], self.dest[1])
+        self.factory = PacketFactory(self.src[1], self.dest[1], obfuscation_code)
         self.state = ConnectionState.INIT
         self.timeout_manager = TimeoutManager()
         self.active = is_active
+        self.obfuscation_code = obfuscation_code
 
         self.next_seq: int = random.randint(0,100000)
         self.next_ack: int = 0
@@ -60,13 +63,14 @@ class HtcpConnection:
             self.next_ack = ack_num
 
     def _send_segment(self, data_segment: bytes):
-        packet = self.factory.data_packet(self.next_seq, self.next_ack, data_segment)
+        data = self._obfuscate_data(data_segment)
+        packet = self.factory.data_packet(self.next_seq, self.next_ack, data)
 
         self.unacked_packets[self.next_seq] = (packet, time.time(), 0)
 
         self._send_packet(packet)
 
-        self.next_seq += len(data_segment)
+        self.next_seq += len(data)
 
     def _send_packet(self, packet: HtcpPacket):
         if not self.connection_termination_timer.is_active():
@@ -274,6 +278,7 @@ class HtcpConnection:
 
     def send_syn_packet(self):
         packet = self.factory.syn()
+
         packet.seq_number = self.next_seq
         self.next_seq += 1
         self._send_packet(packet)
@@ -301,11 +306,27 @@ class HtcpConnection:
                 self.receive_buffer = self.receive_buffer[size:]
                 if not self.receive_buffer:
                     self.receive_event.clear()
-                return bytes(data)
+                return self._clarify_data(bytes(data))
             else:
                 if self.state not in [ConnectionState.CLOSE_WAIT, ConnectionState.LAST_ACK, ConnectionState.TIME_WAIT, ConnectionState.TERMINATED]:
                     self.receive_event.clear()
                 return b''
+
+    def _obfuscate_data(self, data: bytes) -> bytes:
+        if self.obfuscation_code == 0:
+            return data
+        elif self.obfuscation_code == 1:
+            return base64.b64encode(data)
+        else:
+            raise ObfuscationErr("Unsupported Obfuscation Code")
+
+    def _clarify_data(self, data: bytes) -> bytes:
+        if self.obfuscation_code == 0:
+            return data
+        elif self.obfuscation_code == 1:
+            return base64.b64decode(data)
+        else:
+            raise ObfuscationErr("Unsupported Obfuscation Code")
 
     def force_close(self):
         packet = self.factory.rst(self.next_seq, self.next_ack)

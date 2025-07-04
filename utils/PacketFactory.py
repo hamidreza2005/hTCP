@@ -4,13 +4,17 @@ import random
 class PacketFactory:
     src_port: int
     dest_port: int
+    obfuscation_code: int
 
-    def __init__(self,src_port: int, dest_port: int):
+    def __init__(self,src_port: int, dest_port: int, obfuscation_code: int):
         self.dest_port = dest_port
         self.src_port = src_port
+        self.obfuscation_code = obfuscation_code
 
     def raw(self) -> HtcpPacket:
-        return HtcpPacket(self.src_port, self.dest_port)
+        pkt = HtcpPacket(self.src_port, self.dest_port)
+        pkt.obfuscation_code = self.obfuscation_code
+        return pkt
     
     def fin(self, seq_num: int, ack_num: int) -> HtcpPacket:
         packet = self.raw()
