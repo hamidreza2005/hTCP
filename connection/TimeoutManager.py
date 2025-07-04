@@ -1,5 +1,5 @@
 class TimeoutManager:
-    timeout: float = 3.0
+    timeout: float = 1.0
     estimated_rtt: float = 1.0
     dev_rtt: float = 0.5
     alpha = 0.125

@@ -9,12 +9,14 @@ def handle_receive(conn):
             if not data:
                 print("Connection closed by client.")
                 break
-            print(f"\rClient {conn.dest}: {data.decode()}\n> ", end="", flush=True)
+            print("\r" + " " * 80 + "\r", end="")
+            print(f"Client: {data.decode()}")
+            print("> ", end="", flush=True)
         except:
             break
 
 server = HtcpSocket()
-server.bind("0.0.0.0",PORT)
+server.bind(("0.0.0.0", PORT))
 server.listen()
 
 conn, addr = server.accept()

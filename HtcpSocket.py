@@ -1,13 +1,16 @@
 import socket
-from utils import Exceptions
 import threading
+import queue
+from Events.Event import Event
+from Events.ConnectionTerminated import ConnectionTerminated
 from utils.Enums import ConnectionState
 from utils.logger import logger
 from HtcpConnection import HtcpConnection
 from HtcpPacket import HtcpPacket
-from utils.ConnectionTable import ConnectionTable
+from connection.ConnectionTable import ConnectionTable
 from collections import deque
 from ConnectionFacade import ConnectionFacade
+from utils import Exceptions
 
 class HtcpSocket:
     BUFFER_SIZE = 4096
@@ -29,9 +32,10 @@ class HtcpSocket:
         self.syn_queue = ConnectionTable()
         self.connection_table = ConnectionTable()
         self.accept_event = threading.Event()
+        self.event_queue = queue.Queue()
 
-    def bind(self, ip: str, port: int):
-        self.src = (ip,port)
+    def bind(self, addr: tuple[str, int]):
+        self.src = addr
         self.u_socket.bind(self.src)
 
     def connect(self, dest: tuple[str,int], timeout: int = 10, obfuscation_code: int = 0):
@@ -42,9 +46,9 @@ class HtcpSocket:
         self.active = True
         self.dest = dest
 
-        key = self._get_connection_key(self.dest)
+        key = self._generate_connection_key(self.dest)
 
-        conn = HtcpConnection(self.u_socket, self.dest, False, obfuscation_code= obfuscation_code)
+        conn = HtcpConnection(self.u_socket, self.dest, False, self.event_queue, obfuscation_code= obfuscation_code)
         conn.state = ConnectionState.CONNECTING
         self.connection_table[key] = conn
 
@@ -81,8 +85,6 @@ class HtcpSocket:
                 self.u_socket.settimeout(None)
 
                 self._start_listener()
-
-                return ConnectionFacade(conn)
             else:
                 raise Exceptions.ConnectionErr("Handshake failed: Expected SYN-ACK")
         except socket.timeout:
@@ -91,7 +93,7 @@ class HtcpSocket:
     def _update_client_socket(self, conn: HtcpConnection, addr: tuple[str,int], old_key):
         conn.set_src(self.u_socket.getsockname())
         self.connection_table.pop(old_key)
-        new_key = self._get_connection_key(addr)
+        new_key = self._generate_connection_key(addr)
         self.connection_table[new_key] = conn
 
     def listen(self, queue_size: int = 100):
@@ -99,6 +101,7 @@ class HtcpSocket:
         self.active = True
         self.queue_size = queue_size
         self._start_listener()
+        self._start_event_processor()
         logger.info(f"[+] Server Starting On Port {self.src[1]}")
 
     def _start_listener(self):
@@ -111,7 +114,7 @@ class HtcpSocket:
                 if not data:
                     continue
 
-                key = self._get_connection_key(addr)
+                key = self._generate_connection_key(addr)
                 packet = HtcpPacket.from_bytes(data)
                 conn = self.connection_table.get(key)
 
@@ -130,13 +133,12 @@ class HtcpSocket:
 
     def _handle_three_way_handshake(self, packet: HtcpPacket, key,  addr: tuple[str,int]):
         if packet.SYN and not packet.ACK:
-
             if len(self.syn_queue) + len(self.accept_queue) >= self.queue_size:
                 logger.info(f"[!] Connection refused from {addr}. Queue is full.")
                 return
 
             logger.debug(f"[*] Received SYN from {addr}, obfuscation = {packet.obfuscation_code}")
-            temp_conn = HtcpConnection(self.u_socket, addr, True, obfuscation_code= packet.obfuscation_code)
+            temp_conn = HtcpConnection(self.u_socket, addr, True, self.event_queue, obfuscation_code= packet.obfuscation_code)
             self.syn_queue[key] = temp_conn
 
             logger.debug(f"[*] Sending Syn-Ack To {addr}")
@@ -163,7 +165,7 @@ class HtcpSocket:
             else:
                 logger.warning(f"[!] Received stray ACK from {addr}")
 
-    def _get_connection_key(self, addr: tuple[str,int]) -> tuple[str,int,str,int]:
+    def _generate_connection_key(self, addr: tuple[str,int]) -> tuple[str,int,str,int]:
         if self.listen_mode:
             src_ip , src_port = addr
             dest_ip, dest_port = self.u_socket.getsockname()
@@ -182,13 +184,44 @@ class HtcpSocket:
                 return ConnectionFacade(conn), conn.dest
         return None, None
 
-    def receive(self):
+    def recv(self, buffer_size: int):
         if self.listen_mode:
             raise Exceptions.UnavailableAction("[-] can't call this method when you are in listening mode")
-        pass
+        conn = self.connection_table.values()[0]
+        return conn.recv(buffer_size)
+
+
+    def send_all(self, data: bytes):
+        if self.listen_mode:
+            raise Exceptions.UnavailableAction("[-] can't call this method when you are in listening mode")
+        conn = self.connection_table.values()[0]
+        return conn.send_all(data)
 
     def close(self):
-        self.active = False
         for conn in self.connection_table.values():
             conn.close()
+        self.active = False
         self.u_socket.close()
+
+    def _start_event_processor(self):
+        threading.Thread(target=self._event_processor_loop, daemon=True).start()
+
+    def _event_processor_loop(self):
+        while self.active:
+            try:
+                event = self.event_queue.get(timeout=1.0)
+                logger.error('found something in queue')
+                if not isinstance(event,Event):
+                    raise Exception("items of event queue must be instance of Event object!")
+
+                if isinstance(event, ConnectionTerminated):
+                    connection_key = self._generate_connection_key(event.addr)
+                    logger.info(f"Event Processor: Received termination event for {connection_key}")
+                    if self.connection_table.get(connection_key):
+                        self.connection_table.pop(connection_key)
+                        logger.info(f"Connection {connection_key} successfully removed from connection table.")
+
+                # self.event_queue.task_done()
+            except queue.Empty:
+                # logger.error("queue is empty")
+                continue

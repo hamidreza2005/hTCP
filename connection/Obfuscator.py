@@ -76,14 +76,12 @@ class Obfuscator:
         self._initialize_cipher(aes_key)
 
     def _initialize_cipher(self, key: bytes):
-        """Sets the symmetric key and moves the state to SECURE."""
         logger.debug("Obfuscator: Symmetric key established.")
         self._symmetric_key = key
         self.state = self.STATE_SECURE
         logger.info("✅ Obfuscator is now in SECURE state.")
 
     def encrypt(self, plaintext: bytes) -> bytes:
-        """Encrypts or obfuscates data based on the configured mode."""
         if self._obfuscation_code == self.NO_OBFUSCATION:
             return plaintext
         elif self._obfuscation_code == self.B64_ENCODING:
@@ -102,7 +100,6 @@ class Obfuscator:
             raise ObfuscationErr("Invalid obfuscation code.")
 
     def decrypt(self, ciphertext_blob: bytes) -> bytes:
-        """Decrypts or clarifies data based on the configured mode."""
         if self._obfuscation_code == self.NO_OBFUSCATION:
             return ciphertext_blob
         elif self._obfuscation_code == self.B64_ENCODING:
@@ -111,7 +108,6 @@ class Obfuscator:
             if self.state != self.STATE_SECURE:
                 raise ObfuscationErr("Cannot decrypt: secure handshake is not complete.")
 
-            # Extract the nonce, tag, and ciphertext.
             nonce = ciphertext_blob[:12]
             tag = ciphertext_blob[12:28]
             ciphertext = ciphertext_blob[28:]
