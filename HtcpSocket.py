@@ -44,7 +44,7 @@ class HtcpSocket:
 
         key = self._get_connection_key(self.dest)
 
-        conn = HtcpConnection(self.u_socket, self.dest, obfuscation_code= obfuscation_code)
+        conn = HtcpConnection(self.u_socket, self.dest, False, obfuscation_code= obfuscation_code)
         conn.state = ConnectionState.CONNECTING
         self.connection_table[key] = conn
 
@@ -55,7 +55,6 @@ class HtcpSocket:
         try:
             data, addr = self.u_socket.recvfrom(self.BUFFER_SIZE)
             packet = HtcpPacket.from_bytes(data)
-            print(packet)
             self._update_client_socket(conn, addr, key)
 
             if packet.SYN and packet.ACK:
@@ -68,10 +67,15 @@ class HtcpSocket:
                     self.close()
                     return None
 
-                conn.state = ConnectionState.CONNECTED
-
                 ack_num = packet.seq_number + 1
-                conn.send_ack(ack_num= ack_num)
+
+                if conn.obfuscator.is_hybrid():
+                    encrypted_aes_key = conn.obfuscator.process_server_public_key(packet.payload)
+                    conn.send_ack(ack_num=packet.seq_number + 1, shadow_payload=encrypted_aes_key)
+                else:
+                    conn.send_ack(ack_num=packet.seq_number + 1)
+
+                conn.state = ConnectionState.CONNECTED
                 conn.next_ack = ack_num
                 logger.info(f"[*] Connection established with {addr}")
                 self.u_socket.settimeout(None)
@@ -132,7 +136,7 @@ class HtcpSocket:
                 return
 
             logger.debug(f"[*] Received SYN from {addr}, obfuscation = {packet.obfuscation_code}")
-            temp_conn = HtcpConnection(self.u_socket, addr, obfuscation_code= packet.obfuscation_code)
+            temp_conn = HtcpConnection(self.u_socket, addr, True, obfuscation_code= packet.obfuscation_code)
             self.syn_queue[key] = temp_conn
 
             logger.debug(f"[*] Sending Syn-Ack To {addr}")
@@ -149,6 +153,8 @@ class HtcpSocket:
 
             if conn:
                 logger.info(f"[+] Connection established with {addr}")
+                if conn.obfuscator.is_hybrid():
+                    conn.obfuscator.process_encrypted_aes_key(packet.payload)
                 conn.state = ConnectionState.CONNECTED
 
                 self.connection_table[key] = conn

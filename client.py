@@ -1,5 +1,6 @@
 from HtcpSocket import HtcpSocket
 import threading
+from utils.Obfuscator import Obfuscator
 
 PORT = 5000
 HOST = "127.0.0.1"
@@ -16,7 +17,7 @@ def handle_receive(sock):
             break
 
 server = HtcpSocket()
-client = server.connect((HOST,PORT), obfuscation_code= 1)
+client = server.connect((HOST,PORT), obfuscation_code= Obfuscator.HYBRID_ENCRYPTION)
 
 threading.Thread(target=handle_receive, args=(client,), daemon=True).start()
 
