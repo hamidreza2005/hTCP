@@ -1,6 +1,5 @@
 from HtcpSocket import HtcpSocket
 import threading
-
 PORT = 5000
 
 def handle_receive(conn):
@@ -10,7 +9,7 @@ def handle_receive(conn):
             if not data:
                 print("Connection closed by client.")
                 break
-            print(f"\nClient {conn.dest}: {data.decode()}\n> ")
+            print(f"\rClient {conn.dest}: {data.decode()}\n> ", end="", flush=True)
         except:
             break
 
@@ -26,5 +25,8 @@ while True:
     message = input("> ")
     if message.lower() == "exit":
         conn.close()
+        continue
+    if message.lower() == "rst":
+        conn.force_close()
         continue
     conn.send_all(message.encode())

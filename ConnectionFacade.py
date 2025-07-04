@@ -15,5 +15,8 @@ class ConnectionFacade:
     def close(self):
         return self._connection.close()
 
+    def force_close(self):
+        return self._connection.force_close()
+
     def recv(self, size: int) -> bytes:
         return self._connection.recv(size)

@@ -24,6 +24,10 @@ while True:
     message = input("> ")
     if message.lower() == "exit":
         client.close()
+        break
+
+    if message.lower() == "rst":
+        client.force_close()
         continue
     client.send_all(message.encode())
 

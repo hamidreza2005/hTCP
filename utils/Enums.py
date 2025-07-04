@@ -1,6 +1,5 @@
 from enum import Enum
 
-
 class ConnectionState(Enum):
     INIT = 1
     CONNECTED = 2

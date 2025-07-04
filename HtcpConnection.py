@@ -4,16 +4,16 @@ from utils.Enums import ConnectionState
 from utils.logger import  logger
 from utils.Exceptions import *
 from utils.Timer import Timer
+from utils.TimeoutManager import TimeoutManager
 import socket
 import random
 import threading
 import time
 
 class HtcpConnection:
-    RETRANSMISSION_TIMEOUT = 3.0
     CONNECTION_TIMEOUT = 120.0
     MAX_PAYLOAD_SIZE = 1024
-    TIME_WAIT_DURATION = 6.0
+    MAX_RETRY = 10
 
     u_socket: socket.socket
     factory: PacketFactory
@@ -27,6 +27,7 @@ class HtcpConnection:
         self.dest = destination
         self.factory = PacketFactory(self.src[1], self.dest[1])
         self.state = ConnectionState.INIT
+        self.timeout_manager = TimeoutManager()
         self.active = is_active
 
         self.next_seq: int = random.randint(0,100000)
@@ -34,12 +35,11 @@ class HtcpConnection:
 
         self.receive_buffer = bytearray()
         self.send_buffer = bytearray()
-        self.frag_buffer = bytearray()
         self.out_of_order_buffer: dict[int, HtcpPacket] = {}
 
-        self.unacked_packets: dict[int, tuple[HtcpPacket, float]] = {}
+        self.unacked_packets: dict[int, tuple[HtcpPacket, float, int]] = {}
 
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self.receive_event = threading.Event()
         self.send_event = threading.Event()
         self.send_thread = threading.Thread(target=self._send_from_buffer, daemon= True)
@@ -62,7 +62,7 @@ class HtcpConnection:
     def _send_segment(self, data_segment: bytes):
         packet = self.factory.data_packet(self.next_seq, self.next_ack, data_segment)
 
-        self.unacked_packets[self.next_seq] = (packet, time.time())
+        self.unacked_packets[self.next_seq] = (packet, time.time(), 0)
 
         self._send_packet(packet)
 
@@ -77,6 +77,11 @@ class HtcpConnection:
     def handle_packet(self, packet: HtcpPacket):
         logger.debug(f"Received This Packet : {packet}")
         with self._lock:
+            if packet.RST:
+                logger.warning("RST packet received. Terminating connection immediately.")
+                self._terminate_connection()
+                return
+
             self.connection_termination_timer.reset()
 
             if packet.seq_number != self.next_ack:
@@ -86,9 +91,8 @@ class HtcpConnection:
             if packet.ACK:
                 self._process_ack(packet)
 
-            if self.state == ConnectionState.CONNECTED:
-                if packet.FIN:
-                    self._handle_passive_close_start(packet)
+            if self.state == ConnectionState.CONNECTED and packet.FIN:
+                self._handle_passive_close_start(packet)
             elif self.state == ConnectionState.FIN_WAIT_1:
                 self._handle_fin_wait_1(packet)
             elif self.state == ConnectionState.FIN_WAIT_2:
@@ -119,11 +123,13 @@ class HtcpConnection:
             logger.warning(f"wrong seq number Packet: {packet}")
 
     def _process_ack(self, packet: HtcpPacket):
-        """Handles the ACK field of an incoming packet."""
         acked_seq_nums = [seq for seq in self.unacked_packets if seq < packet.ack_number]
         if acked_seq_nums:
             logger.debug(f"[+] Received ACK for seq up to {packet.ack_number}. Clearing {len(acked_seq_nums)} packets.")
             for seq in acked_seq_nums:
+                _, sent_time, _ = self.unacked_packets[seq]
+                rtt = time.time() - sent_time
+                self.timeout_manager.update_rtt(round(rtt,4))
                 self.unacked_packets.pop(seq, None)
 
     def _handle_passive_close_start(self, packet: HtcpPacket):
@@ -136,7 +142,6 @@ class HtcpConnection:
         self.receive_event.set()
 
     def _handle_fin_wait_1(self, packet: HtcpPacket):
-        """Handles packets after we sent our first FIN."""
         if packet.ACK:
             # Peer acknowledged our FIN.
             logger.debug("Peer ACKed our FIN. Entering FIN_WAIT_2.")
@@ -172,22 +177,21 @@ class HtcpConnection:
             logger.debug(f"[+] Pulled packet Seq={next_packet.seq_number} from out-of-order buffer.")
             self.receive_buffer.extend(next_packet.payload)
             self.next_ack += len(next_packet.payload)
-
         self.receive_event.set()
         self.send_ack()
 
     def _start_time_wait(self):
         """Enters the TIME_WAIT state and starts a timer to fully terminate."""
         self.state = ConnectionState.TIME_WAIT
-        logger.debug(f"Entering TIME_WAIT for {self.TIME_WAIT_DURATION} seconds.")
-        Timer(self.TIME_WAIT_DURATION, self._terminate_connection).start()
+        logger.debug(f"Entering TIME_WAIT for {self.timeout_manager.get_timeout() * 2} seconds.")
+        Timer(self.timeout_manager.get_timeout() * 2, self._terminate_connection).start()
 
 
     def _resend_unacked_packets(self):
         for seq in self.unacked_packets:
-            packet , _ = self.unacked_packets[seq]
+            packet , _, retransmit_count = self.unacked_packets[seq]
             self._send_packet(packet)
-            self.unacked_packets[seq] = (packet,time.time())
+            self.unacked_packets[seq] = (packet, time.time(), retransmit_count + 1)
 
     def _retransmission_worker(self):
         while self.active:
@@ -198,15 +202,21 @@ class HtcpConnection:
                     continue
 
                 current_time = time.time()
-                for seq, (packet, time_sent) in list(self.unacked_packets.items()):
-                    if current_time - time_sent > self.RETRANSMISSION_TIMEOUT:
+                for seq, (packet, time_sent, retransmit_count) in list(self.unacked_packets.items()):
+                    if current_time - time_sent > self.timeout_manager.get_timeout():
+                        if retransmit_count == self.MAX_RETRY:
+                            logger.debug("[!] Too Many Retransmition, closing the connection")
+                            self._terminate_connection()
+                            break
                         logger.debug(f"[!] Timeout! Retransmitting packet with Seq={seq}")
                         self._send_packet(packet)
-                        self.unacked_packets[seq] = (packet, current_time)
+                        self.unacked_packets[seq] = (packet, current_time, retransmit_count + 1)
 
 
     def close(self):
         with self._lock:
+            if not self.connection_termination_timer.is_active():
+                logger.debug(f"No packets for {self.CONNECTION_TIMEOUT} seconds, closing the connection")
             if self.state == ConnectionState.CONNECTED:
                 # Active Close
                 logger.debug("Initiating active close...")
@@ -283,10 +293,8 @@ class HtcpConnection:
         self._send_packet(pkt)
 
     def recv(self, size: int) -> bytes:
-        """Receives data from the connection. Returns empty bytes on EOF."""
         self.receive_event.wait()
         if not self.active: return b''
-
         with self._lock:
             if self.receive_buffer:
                 data = self.receive_buffer[:size]
@@ -295,22 +303,19 @@ class HtcpConnection:
                     self.receive_event.clear()
                 return bytes(data)
             else:
-                # Buffer is empty. If we are in a closing state, this is an EOF.
-                if self.state in [ConnectionState.CLOSE_WAIT, ConnectionState.LAST_ACK, ConnectionState.TIME_WAIT, ConnectionState.TERMINATED]:
-                    return b''
-                # Spurious wakeup, just clear and let the caller try again.
-                self.receive_event.clear()
+                if self.state not in [ConnectionState.CLOSE_WAIT, ConnectionState.LAST_ACK, ConnectionState.TIME_WAIT, ConnectionState.TERMINATED]:
+                    self.receive_event.clear()
                 return b''
 
     def force_close(self):
         packet = self.factory.rst(self.next_seq, self.next_ack)
         self._send_packet(packet)
+        self._terminate_connection()
 
     def is_terminated(self) -> bool:
         return self.state == ConnectionState.TERMINATED
 
     def _terminate_connection(self):
-        """Final cleanup method to fully close the connection."""
         with self._lock:
             if not self.active: return
             logger.debug("Connection terminated.")
