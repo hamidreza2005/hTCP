@@ -33,7 +33,8 @@ class HtcpConnection:
             is_server: bool,
             event_queue: queue.Queue,
             is_active: bool = True,
-            obfuscation_code: int = 0
+            obfuscation_code: int = 0,
+            window_size = 4
     ):
         self.u_socket = sock
         self.src = sock.getsockname()
@@ -48,14 +49,20 @@ class HtcpConnection:
         self.next_ack: int = 0
         self.buffer_manager = BufferManager()
         self.unacked_packets: dict[int, tuple[HtcpPacket, float, int]] = {}
+        self.initial_window_size = window_size
+        self.peer_window_size = 0
+        self.duplicate_ack_counter = 0
         self.event_queue = event_queue
+
+        # threads and Events
         self._lock = threading.RLock()
         self.receive_event = threading.Event()
         self.send_event = threading.Event()
         self.send_thread = threading.Thread(target=self._send_from_buffer, daemon= True)
 
+        # timers
         self.connection_termination_timer = Timer(self.CONNECTION_TIMEOUT, self.close)
-        self.duplicate_ack_counter = 0
+        self.window_prober_timer = Timer(3.0, self._send_window_prober)
 
         self.retransmission_thread = threading.Thread(target=self._retransmission_worker, daemon=True)
         self._close_event = threading.Event()
@@ -66,9 +73,10 @@ class HtcpConnection:
             self.connection_termination_timer.start()
 
 
-    def set_initial_ack_number(self, ack_num: int):
+    def sync_with_peer_by_syn(self, pkt: HtcpPacket):
         with self._lock:
-            self.next_ack = ack_num
+            self.next_ack = pkt.seq_number + 1
+            self.peer_window_size = pkt.receive_window
 
     def handle_packet(self, packet: HtcpPacket):
         logger.debug(f"Received This Packet : {packet}")
@@ -81,8 +89,16 @@ class HtcpConnection:
 
             self.connection_termination_timer.reset()
 
+            if packet.obfuscation_code != self.obfuscator.get_obfuscation_code():
+                self._send_rst()
+                return
+
             if packet.seq_number != self.next_ack:
                 self._process_unordered_packet(packet)
+                return
+
+            if packet.WP:
+                self.send_ack()
                 return
 
             if packet.ACK:
@@ -116,10 +132,20 @@ class HtcpConnection:
                 self.buffer_manager.add_to_out_of_order_buffer(packet)
             self.send_ack()
         else:
-            logger.warning(f"wrong seq number Packet: {packet}")
+            logger.warning(f"wrong seq number Packet: {packet}, Desired Seq Number: {self.next_seq}")
 
     def _process_ack(self, packet: HtcpPacket):
-        acked_seq_nums = [seq for seq in self.unacked_packets if seq < packet.ack_number]
+        if self.peer_window_size == 0 and packet.receive_window != 0:
+            self.peer_window_size = packet.receive_window
+            self.send_event.set()
+            self.window_prober_timer.cancel()
+        elif packet.receive_window == 0:
+            self.peer_window_size = packet.receive_window
+            self.window_prober_timer.start()
+        else:
+            self.peer_window_size = packet.receive_window
+
+        acked_seq_nums = [seq for seq in self.unacked_packets if seq <= packet.ack_number]
         if acked_seq_nums:
             logger.debug(f"[+] Received ACK for seq up to {packet.ack_number}. Clearing {len(acked_seq_nums)} packets.")
             for seq in acked_seq_nums:
@@ -144,7 +170,6 @@ class HtcpConnection:
             self._handle_fin_wait_2(packet)
 
     def _handle_fin_wait_2(self, packet: HtcpPacket):
-        """Handles packets while waiting for the peer's FIN."""
         if packet.FIN:
             logger.debug("Received peer's FIN. Entering TIME_WAIT.")
             self.next_ack += 1
@@ -152,13 +177,16 @@ class HtcpConnection:
             self._start_time_wait()
 
     def _handle_last_ack(self, packet: HtcpPacket):
-        """Handles the final ACK after we sent our FIN from CLOSE_WAIT."""
         if packet.ACK:
             logger.debug("Received final ACK. Connection is terminated.")
             self._terminate_connection()
 
     def _process_payload(self, packet: HtcpPacket):
         logger.debug(f"[+] Received correct in-order packet with Seq={packet.seq_number}")
+        if packet.payload_length > self.get_current_window_size():
+            self.send_ack()
+            return
+
         self.buffer_manager.add_to_receive_buffer(packet.payload)
         self.next_ack += len(packet.payload)
 
@@ -171,7 +199,6 @@ class HtcpConnection:
         self.send_ack()
 
     def _start_time_wait(self):
-        """Enters the TIME_WAIT state and starts a timer to fully terminate."""
         self.state = ConnectionState.TIME_WAIT
         logger.debug(f"Entering TIME_WAIT for {self.timeout_manager.get_timeout() * 2} seconds.")
         Timer(self.timeout_manager.get_timeout() * 2, self._terminate_connection).start()
@@ -210,11 +237,15 @@ class HtcpConnection:
         while self.active:
             self.send_event.wait()
             with self._lock:
-                while self.buffer_manager.send_buffer_empty():
-                    segment_size = min(self.buffer_manager.get_send_buffer_length(), self.MAX_PAYLOAD_SIZE)
+
+                while self.buffer_manager.send_buffer_not_empty():
+                    if self.peer_window_size <= 0:
+                        break
+                    segment_size = min(self.buffer_manager.get_send_buffer_length(), self.MAX_PAYLOAD_SIZE, self.peer_window_size)
                     segment = self.buffer_manager.pop_send_buffer(segment_size)
 
                     self._send_segment(bytes(segment))
+                    self.peer_window_size -= segment_size
                 self.send_event.clear()
 
 
@@ -226,6 +257,7 @@ class HtcpConnection:
             return
 
         packet = self.factory.data_packet(self.next_seq, self.next_ack, encrypted_payload)
+        packet.receive_window = self.get_current_window_size()
 
         self.unacked_packets[self.next_seq] = (packet, time.time(), 0)
 
@@ -239,6 +271,12 @@ class HtcpConnection:
         logger.debug(f"[*] Sending packet: {packet}")
         self.u_socket.sendto(packet.to_bytes(), self.dest)
 
+    def _send_window_prober(self):
+        pkt = self.factory.window_prober(self.next_seq, self.next_ack)
+        logger.debug("Peer Recv Window is 0, sending window prober")
+        self.unacked_packets[self.next_seq] = (pkt, time.time(), 0)
+        self._send_packet(pkt)
+
     def send_all(self, data: bytes):
         if self.state != ConnectionState.CONNECTED:
             raise ConnectionErr("Sending Data on non connected pipe")
@@ -247,8 +285,8 @@ class HtcpConnection:
             self.buffer_manager.add_to_send_buffer(data)
             self.send_event.set()
 
-    def send_syn_ack_packet(self, peer_seq_num: int):
-        self.set_initial_ack_number(peer_seq_num + 1)
+    def send_syn_ack_packet(self, peer_syn_packet: HtcpPacket):
+        self.sync_with_peer_by_syn(peer_syn_packet)
         packet = self.factory.syn_ack(self.next_ack)
         packet.seq_number = self.next_seq
         self.next_seq += 1
@@ -272,8 +310,13 @@ class HtcpConnection:
         packet = self.factory.ack(seq_num, ack_num)
         if shadow_payload is not None:
             packet.set_payload(shadow_payload)
+        
+        packet.receive_window = self.get_current_window_size()
         self._send_packet(packet)
         logger.debug(f"[*] Sent ACK for data up to {self.next_ack}")
+
+    def get_current_window_size(self) -> int:
+        return self.initial_window_size - self.buffer_manager.get_receive_buffer_length()
 
     def _send_fin(self):
         pkt = self.factory.fin(self.next_seq, self.next_ack)
@@ -284,9 +327,9 @@ class HtcpConnection:
         self.receive_event.wait()
         if not self.active: return b''
         with self._lock:
-            if self.buffer_manager.receive_buffer_empty():
+            if self.buffer_manager.receive_buffer_not_empty():
                 data = self.buffer_manager.pop_receive_buffer(size)
-                if not self.buffer_manager.receive_buffer_empty():
+                if not self.buffer_manager.receive_buffer_not_empty():
                     self.receive_event.clear()
                 return self.obfuscator.decrypt(bytes(data))
             else:
@@ -294,9 +337,12 @@ class HtcpConnection:
                     self.receive_event.clear()
                 return b''
 
-    def force_close(self):
+    def _send_rst(self):
         packet = self.factory.rst(self.next_seq, self.next_ack)
         self._send_packet(packet)
+
+    def force_close(self):
+        self._send_rst()
         self._terminate_connection()
 
     def is_terminated(self) -> bool:
@@ -322,7 +368,7 @@ class HtcpConnection:
             if self.state == ConnectionState.CONNECTED:
                 logger.debug("Initiating active close...")
                 self.state = ConnectionState.FIN_WAIT_1
-                while self.buffer_manager.send_buffer_empty() or self.unacked_packets:
+                while self.buffer_manager.send_buffer_not_empty() or self.unacked_packets:
                     self._lock.release()
                     time.sleep(0.1)
                     self._lock.acquire()
@@ -330,7 +376,7 @@ class HtcpConnection:
             elif self.state == ConnectionState.CLOSE_WAIT:
                 logger.debug("Completing passive close, entering LAST_ACK.")
                 self.state = ConnectionState.LAST_ACK
-                while self.buffer_manager.send_buffer_empty() or self.unacked_packets:
+                while self.buffer_manager.send_buffer_not_empty() or self.unacked_packets:
                     self._lock.release()
                     time.sleep(0.1)
                     self._lock.acquire()

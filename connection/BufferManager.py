@@ -22,14 +22,17 @@ class BufferManager:
         self.send_buffer = self.send_buffer[size:]
         return data
 
-    def receive_buffer_empty(self) -> bool:
+    def receive_buffer_not_empty(self) -> bool:
         return bool(self.receive_buffer)
 
-    def send_buffer_empty(self) -> bool:
+    def send_buffer_not_empty(self) -> bool:
         return bool(self.send_buffer)
 
     def get_send_buffer_length(self) -> int:
         return len(self.send_buffer)
+
+    def get_receive_buffer_length(self) -> int:
+        return len(self.receive_buffer)
 
     def is_out_of_order(self, seq_num: int) -> bool:
         return seq_num in self.out_of_order_buffer

@@ -1,17 +1,22 @@
 from HtcpSocket import HtcpSocket
 import threading
+import time
 PORT = 5000
 
 def handle_receive(conn):
+    i = 0
     while True:
         try:
-            data = conn.recv(1024)
-            if not data:
-                print("Connection closed by client.")
-                break
-            print("\r" + " " * 80 + "\r", end="")
-            print(f"Client: {data.decode()}")
-            print("> ", end="", flush=True)
+            time.sleep(1)
+            i += 1
+            if i % 4 == 0:
+                data = conn.recv(1024)
+                if not data:
+                    print("Connection closed by client.")
+                    break
+                print("\r" + " " * 80 + "\r", end="")
+                print(f"Client: {data.decode()}")
+                print("> ", end="", flush=True)
         except:
             break
 

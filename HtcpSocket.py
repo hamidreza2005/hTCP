@@ -81,6 +81,7 @@ class HtcpSocket:
 
                 conn.state = ConnectionState.CONNECTED
                 conn.next_ack = ack_num
+                conn.peer_window_size = packet.receive_window
                 logger.info(f"[*] Connection established with {addr}")
                 self.u_socket.settimeout(None)
 
@@ -142,7 +143,7 @@ class HtcpSocket:
             self.syn_queue[key] = temp_conn
 
             logger.debug(f"[*] Sending Syn-Ack To {addr}")
-            temp_conn.send_syn_ack_packet(packet.seq_number)
+            temp_conn.send_syn_ack_packet(packet)
 
         elif packet.ACK and not packet.SYN:
             logger.debug(f"[+] Received ACK After SYN-ACK From {addr}")

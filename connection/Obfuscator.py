@@ -90,7 +90,6 @@ class Obfuscator:
             if self.state != self.STATE_SECURE:
                 raise ObfuscationErr("Cannot encrypt: secure handshake is not complete.")
 
-            # AES-GCM requires a unique nonce for every encryption.
             nonce = os.urandom(12)
             cipher = Cipher(algorithms.AES(self._symmetric_key), modes.GCM(nonce))
             encryptor = cipher.encryptor()
@@ -124,3 +123,6 @@ class Obfuscator:
 
     def is_hybrid(self) -> bool:
         return self._obfuscation_code == self.HYBRID_ENCRYPTION
+
+    def get_obfuscation_code(self) -> int:
+        return self._obfuscation_code

@@ -58,3 +58,10 @@ class PacketFactory:
         pkt.ack_number = ack_num
         pkt.set_payload(data)
         return pkt
+
+    def window_prober(self, seq_num: int, ack_num: int) -> HtcpPacket:
+        pkt = self.raw()
+        pkt.WP = True
+        pkt.seq_number = seq_num
+        pkt.ack_number = ack_num
+        return pkt

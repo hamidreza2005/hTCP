@@ -14,11 +14,13 @@ class HtcpPacket:
         self.FIN = False
         self.SYN = False
         self.RST = False
+        self.WP = False
 
         self.payload = data
 
     def to_bytes(self) -> bytes:
         flags = (
+            (self.WP << 4)  |
             (self.ACK << 3) |
             (self.FIN << 2) |
             (self.SYN << 1) |
@@ -26,7 +28,7 @@ class HtcpPacket:
         )
 
         header = struct.pack(
-            '!HHIIIIBB',
+            '!HHIIIIBI',
             self.src_port,
             self.dest_port,
             self.seq_number,
@@ -40,7 +42,7 @@ class HtcpPacket:
 
     @staticmethod
     def from_bytes(packet_bytes: bytes):
-        header_size = struct.calcsize('!HHIIIIBB')
+        header_size = struct.calcsize('!HHIIIIBI')
         header = packet_bytes[:header_size]
         payload = packet_bytes[header_size:]
 
@@ -53,7 +55,7 @@ class HtcpPacket:
             payload_length,
             obfuscation_code,
             flags
-        ) = struct.unpack('!HHIIIIBB', header)
+        ) = struct.unpack('!HHIIIIBI', header)
 
         pkt = HtcpPacket(src_port, dest_port, payload)
         pkt.seq_number = seq_number
@@ -62,6 +64,7 @@ class HtcpPacket:
         pkt.payload_length = payload_length
         pkt.obfuscation_code = obfuscation_code
 
+        pkt.WP = bool((flags >> 4) & 1)
         pkt.ACK = bool((flags >> 3) & 1)
         pkt.FIN = bool((flags >> 2) & 1)
         pkt.SYN = bool((flags >> 1) & 1)
@@ -83,6 +86,8 @@ class HtcpPacket:
             flag_parts.append("FIN")
         if self.RST:
             flag_parts.append("RST")
+        if self.WP:
+            flag_parts.append("WP")
 
         flags_str = f"[{','.join(flag_parts)}]" if flag_parts else "[]"
 
@@ -91,7 +96,7 @@ class HtcpPacket:
             f"Seq={self.seq_number} "
         )
 
-        if self.ACK:
+        if self.ACK or self.WP:
             info += f"Ack={self.ack_number} "
 
         info += f"Win={self.receive_window} Len={self.payload_length} Obfuscation={self.obfuscation_code}"
