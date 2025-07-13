@@ -16,7 +16,7 @@ import queue
 
 class HtcpConnection:
     CONNECTION_TIMEOUT = 120.0
-    MAX_PAYLOAD_SIZE = 1024
+    MAX_SEGMENT_SIZE = 1024
     MAX_RETRY = 10
 
     u_socket: socket.socket
@@ -34,7 +34,7 @@ class HtcpConnection:
             event_queue: queue.Queue,
             is_active: bool = True,
             obfuscation_code: int = 0,
-            window_size = 4
+            window_size = 4096
     ):
         self.u_socket = sock
         self.src = sock.getsockname()
@@ -53,6 +53,7 @@ class HtcpConnection:
         self.peer_window_size = 0
         self.duplicate_ack_counter = 0
         self.event_queue = event_queue
+        self.congestion_window_size = self.MAX_SEGMENT_SIZE * 5
 
         # threads and Events
         self._lock = threading.RLock()
@@ -125,6 +126,7 @@ class HtcpConnection:
             if self.duplicate_ack_counter == 3:
                 self._resend_unacked_packets()
                 self.duplicate_ack_counter = 0
+                self.congestion_window_size /= 2
 
         elif packet.ACK and packet.payload and packet.seq_number > self.next_ack:
             logger.debug(f"[!] Received out-of-order packet Seq={packet.seq_number}. Storing it.")
@@ -153,6 +155,7 @@ class HtcpConnection:
                 rtt = time.time() - sent_time
                 self.timeout_manager.update_rtt(round(rtt,4))
                 self.unacked_packets.pop(seq, None)
+                self.congestion_window_size += self.MAX_SEGMENT_SIZE
 
     def _handle_passive_close_start(self, packet: HtcpPacket):
         logger.debug("Peer initiated close. Entering CLOSE_WAIT.")
@@ -226,6 +229,7 @@ class HtcpConnection:
                             self._terminate_connection()
                             break
                         logger.debug(f"[!] Timeout! Retransmitting packet with Seq={seq}")
+                        self.congestion_window_size = self.MAX_SEGMENT_SIZE
                         self._send_packet(packet)
                         self.unacked_packets[seq] = (packet, current_time, retransmit_count + 1)
 
@@ -239,13 +243,21 @@ class HtcpConnection:
             with self._lock:
 
                 while self.buffer_manager.send_buffer_not_empty():
-                    if self.peer_window_size <= 0:
+                    if self.peer_window_size <= 0 or self.congestion_window_size <= 0:
                         break
-                    segment_size = min(self.buffer_manager.get_send_buffer_length(), self.MAX_PAYLOAD_SIZE, self.peer_window_size)
+
+                    segment_size = min(
+                        self.buffer_manager.get_send_buffer_length(),
+                        self.MAX_SEGMENT_SIZE,
+                        self.peer_window_size,
+                        self.congestion_window_size
+                    )
+
                     segment = self.buffer_manager.pop_send_buffer(segment_size)
 
                     self._send_segment(bytes(segment))
                     self.peer_window_size -= segment_size
+                    self.congestion_window_size -= segment_size
                 self.send_event.clear()
 
 
